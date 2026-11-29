@@ -28,7 +28,7 @@ Measure the distance between an iPhone and a Nordic **nRF54L15 DK** using
 | `firmware/prj.conf` | Bluetooth, bonding, and Channel Sounding settings |
 | `firmware/src/main.c` | Advertising, connection handling, CS logging, bond-clear button |
 | `ios/channel-sounding.xcodeproj` | Xcode project |
-| `ios/MyApp/ChannelSoundingManager.swift` | Pairing (AccessorySetupKit), connection (Core Bluetooth), Channel Sounding session, RSSI, calibration |
+| `ios/MyApp/ChannelSoundingManager.swift` | Pairing (AccessorySetupKit), connection (Core Bluetooth), Channel Sounding session, RSSI, calibration, location updates to AWS Kinesis |
 | `ios/MyApp/RangeFilter.swift` | Turns noisy readings into a stable distance |
 | `ios/MyApp/ContentView.swift` | The UI: status, distance card, chart, controls |
 
@@ -340,6 +340,54 @@ Calibration** sets the offset back to 0.
 The calibration is a single offset. If the error grows with distance (for
 example, right at 1 m but 0.5 m off at 3 m), a single offset can't fix it; check
 the setup first (see below).
+
+### Location updates to AWS Kinesis
+
+While ranging, the app sends an update every **5 s** as a JSON `POST` to the URL
+in the **`KINESIS_ENDPOINT`** environment variable. The URL is an HTTPS proxy in
+front of Kinesis (for example an API Gateway REST API with a Kinesis
+`PutRecord` integration), so no AWS credentials live on the phone. If the
+variable isn't set, no updates are sent and the Xcode console says so.
+
+Set it in Xcode under **Product › Scheme › Edit Scheme › Run › Arguments ›
+Environment Variables**. iOS only passes environment variables to apps launched
+from Xcode, so updates are sent only when you run the app from Xcode.
+
+The first time ranging starts, iOS asks for location access. Each update looks
+like this (values that aren't known yet, such as GPS before the first fix, are
+left out):
+
+```json
+{
+  "timestamp": "2026-11-29T10:15:30Z",
+  "accessoryId": "6F1C2A3B-…",
+  "accessoryName": "nRF54L15 Reflector",
+  "phoneId": "0A9B8C7D-…",
+  "distance": 1.02,
+  "rawDistance": 1.10,
+  "rssi": -61.4,
+  "latitude": 37.3349,
+  "longitude": -122.0090,
+  "horizontalAccuracy": 4.7
+}
+```
+
+`distance` is the filtered distance in metres, and `latitude`/`longitude` are
+the iPhone's position, so the board is within `distance` of that point.
+`accessoryId` is this iPhone's identifier for the board; each phone sees a
+different one. A matching API Gateway mapping template for `PutRecord`:
+
+```
+{
+  "StreamName": "<your stream>",
+  "Data": "$util.base64Encode($input.body)",
+  "PartitionKey": "$input.path('$.accessoryId')"
+}
+```
+
+Failed or rejected updates are logged to the Xcode console and don't affect
+ranging. The app sends no API key, so lock the endpoint down in AWS if it's
+reachable from the internet.
 
 ### The screen
 

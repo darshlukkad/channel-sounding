@@ -55,6 +55,7 @@
         "INFOPLIST_FILE": "MyApp/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "Channel Sounding",
         "INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription": "This app uses Bluetooth to connect to your nRF54L15 board and measure the distance to it.",
+        "INFOPLIST_KEY_NSLocationWhenInUseUsageDescription": "While ranging, this app sends your location and the distance to your nRF54L15 board to your AWS Kinesis stream.",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]": "YES",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]": "YES",
         "INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]": "YES",

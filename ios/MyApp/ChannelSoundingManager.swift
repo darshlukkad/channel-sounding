@@ -1,5 +1,6 @@
 import Foundation
 import CoreBluetooth
+import CoreLocation
 import AccessorySetupKit
 import UIKit
 
@@ -11,6 +12,24 @@ struct RangeReading: Identifiable {
     let raw: Double
     /// The filtered estimate after this reading, in meters.
     let filtered: Double
+}
+
+/// One periodic update sent to Kinesis: where the phone is, and how far the board is from it.
+/// Missing values are left out of the JSON.
+struct LocationReport: Encodable {
+    let timestamp: Date
+    /// This iPhone's identifier for the board (each phone sees a different one).
+    let accessoryId: String
+    let accessoryName: String
+    let phoneId: String?
+    /// Filtered distance from the phone to the board, in meters.
+    let distance: Double?
+    let rawDistance: Double?
+    let rssi: Double?
+    let latitude: Double?
+    let longitude: Double?
+    /// GPS accuracy radius, in meters.
+    let horizontalAccuracy: Double?
 }
 
 /// The connection lifecycle of the paired accessory.
@@ -69,6 +88,17 @@ final class ChannelSoundingManager: NSObject {
 
     private var filter = RangeFilter()
     private var rssiTask: Task<Void, Never>?
+
+    /// How often to send a location update to Kinesis while ranging.
+    private let reportInterval: Duration = .seconds(5)
+    /// HTTPS proxy in front of Kinesis PutRecord (for example API Gateway), from the
+    /// KINESIS_ENDPOINT environment variable. Unset means no location updates.
+    private static let kinesisEndpoint = ProcessInfo.processInfo.environment["KINESIS_ENDPOINT"]
+        .flatMap { URL(string: $0) }
+    private var reportTask: Task<Void, Never>?
+    private var locationTask: Task<Void, Error>?
+    private var locationSession: CLServiceSession?
+    private var phoneLocation: CLLocation?
 
     private let accessorySession = ASAccessorySession()
     private var central: CBCentralManager?
@@ -215,6 +245,7 @@ final class ChannelSoundingManager: NSObject {
         let config = CBChannelSoundingSessionConfiguration(role: .initiator)
         peripheral.startChannelSoundingSession(config)
         startRSSIPolling(peripheral)
+        startReporting()
 
         if case .connected(let name) = connectionState {
             connectionState = .ranging(name)
@@ -224,6 +255,7 @@ final class ChannelSoundingManager: NSObject {
     func stopChannelSounding() {
         connectedPeripheral?.cancelChannelSoundingSession()
         stopRSSIPolling()
+        stopReporting()
         if case .ranging(let name) = connectionState {
             connectionState = .connected(name)
         }
@@ -292,6 +324,74 @@ final class ChannelSoundingManager: NSObject {
         rssiTask?.cancel()
         rssiTask = nil
     }
+
+    // MARK: - Location updates (AWS Kinesis)
+
+    /// While ranging, POSTs a `LocationReport` as JSON to `kinesisEndpoint`
+    /// every `reportInterval`. The proxy turns it into a Kinesis PutRecord.
+    private func startReporting() {
+        stopReporting()
+        guard let endpoint = Self.kinesisEndpoint else {
+            print("KINESIS_ENDPOINT is not set; location updates are off.")
+            return
+        }
+        phoneLocation = nil
+        // Asks for When In Use location access the first time.
+        locationSession = CLServiceSession(authorization: .whenInUse)
+        locationTask = Task { [weak self] in
+            for try await update in CLLocationUpdate.liveUpdates() {
+                if let location = update.location { self?.phoneLocation = location }
+            }
+        }
+        reportTask = Task { [weak self, reportInterval] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: reportInterval)
+                guard !Task.isCancelled else { return }
+                await self?.sendReport(to: endpoint)
+            }
+        }
+    }
+
+    private func stopReporting() {
+        reportTask?.cancel()
+        reportTask = nil
+        locationTask?.cancel()
+        locationTask = nil
+        locationSession = nil
+    }
+
+    private func sendReport(to endpoint: URL) async {
+        guard case .ranging(let name) = connectionState, let peripheral = connectedPeripheral else { return }
+        // Nothing measured yet.
+        guard currentRange != nil || phoneLocation != nil else { return }
+
+        let report = LocationReport(
+            timestamp: .now,
+            accessoryId: peripheral.identifier.uuidString,
+            accessoryName: name,
+            phoneId: UIDevice.current.identifierForVendor?.uuidString,
+            distance: currentRange,
+            rawDistance: rawRange,
+            rssi: rssi,
+            latitude: phoneLocation?.coordinate.latitude,
+            longitude: phoneLocation?.coordinate.longitude,
+            horizontalAccuracy: phoneLocation?.horizontalAccuracy)
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        do {
+            request.httpBody = try encoder.encode(report)
+            let (_, response) = try await URLSession.shared.data(for: request)
+            if let status = (response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) {
+                print("Kinesis location update rejected: HTTP \(status)")
+            }
+        } catch {
+            print("Kinesis location update failed: \(error.localizedDescription)")
+        }
+    }
 }
 
 // MARK: - CBCentralManagerDelegate
@@ -347,6 +447,7 @@ extension ChannelSoundingManager: CBCentralManagerDelegate {
                         didDisconnectPeripheral peripheral: CBPeripheral,
                         error: Error?) {
         stopRSSIPolling()
+        stopReporting()
         connectedPeripheral = nil
         currentRange = nil
         rawRange = nil
@@ -382,6 +483,7 @@ extension ChannelSoundingManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral,
                     didCompleteChannelSoundingSession error: Error?) {
         stopRSSIPolling()
+        stopReporting()
         if case .ranging(let name) = connectionState {
             connectionState = .connected(name)
         }
