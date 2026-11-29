@@ -331,7 +331,8 @@ tuning.
 Every phone/board pair has a fixed error. To remove it, place the board
 exactly **1 m** from the phone with a clear line of sight, in the same setup
 (height, orientation) you'll use for measuring. Wait for the reading to settle,
-then choose **⋯ › Calibrate at 1 m**. The offset is saved on the phone, applied
+then choose **⋯ › Calibrate at 1 m** (available only while ranging, so it
+always uses a live reading). The offset is saved on the phone, applied
 to every reading, and shown on the distance card. Calibrating also restarts the
 filter so older, uncalibrated readings don't pull the estimate. **Reset
 Calibration** sets the offset back to 0.

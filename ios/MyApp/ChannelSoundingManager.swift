@@ -187,7 +187,14 @@ final class ChannelSoundingManager: NSObject {
     }
 
     func disconnect() {
-        guard let peripheral = connectedPeripheral else { return }
+        // Also abandon a connection still waiting on Bluetooth power-on or a scan.
+        pendingPeripheralIdentifier = nil
+        pendingPeripheralName = nil
+        if central?.isScanning == true { central?.stopScan() }
+        guard let peripheral = connectedPeripheral else {
+            connectionState = .idle
+            return
+        }
         if connectionState.isRanging { stopChannelSounding() }
         central?.cancelPeripheralConnection(peripheral)
     }
@@ -253,7 +260,8 @@ final class ChannelSoundingManager: NSObject {
     /// Sets the offset so the current filtered distance reads as `knownDistance`.
     /// Place the board exactly that far from the phone, let it settle, then call this.
     func calibrate(atKnownDistance knownDistance: Double = 1.0) {
-        guard let currentRange else { return }
+        // Only a live reading: after Stop Ranging, currentRange is a frozen value.
+        guard connectionState.isRanging, let currentRange else { return }
         calibrationOffset += currentRange - knownDistance
         // Restart the filter so old, uncalibrated readings don't pull the estimate.
         resetMeasurements()
@@ -342,6 +350,8 @@ extension ChannelSoundingManager: CBCentralManagerDelegate {
         connectedPeripheral = nil
         currentRange = nil
         rawRange = nil
+        spread = nil
+        rssi = nil
         connectionState = .idle
         if let error { sessionError = error.localizedDescription }
     }
