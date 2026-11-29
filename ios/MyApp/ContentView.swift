@@ -38,7 +38,7 @@ struct ContentView: View {
                         Button("Calibrate at 1 m", systemImage: "ruler") {
                             isConfirmingCalibration = true
                         }
-                        .disabled(manager.currentRange == nil)
+                        .disabled(!manager.connectionState.isRanging || manager.currentRange == nil)
 
                         Button("Reset Calibration", systemImage: "arrow.counterclockwise") {
                             manager.resetCalibration()
