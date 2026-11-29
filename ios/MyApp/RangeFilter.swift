@@ -31,7 +31,8 @@ struct RangeFilter {
     /// An RSSI change smaller than this means the signal "looks flat", in dB.
     var rssiFlatThreshold = 3.0
     /// Consecutive agreeing readings needed to accept a jump without RSSI support.
-    var confirmCount = 3
+    /// 6, not 3: a multipath burst lasting several readings otherwise passes as movement.
+    var confirmCount = 6
     /// How far back to look for the RSSI a jump is compared against, in seconds.
     /// The median lags a real move by a few readings, so the reference must
     /// predate the move or the RSSI change is already "used up".

@@ -313,15 +313,17 @@ below). `RangeFilter` then runs each reading through:
 1. **Median of the last 7 readings**: removes single-reading spikes.
 2. **Jump gate**: if the median jumps more than **1 m** from the current estimate
    while RSSI stays flat (less than **3 dB** change over the last second), the
-   jump is probably multipath, so it's held back. It's accepted once **3
+   jump is probably multipath, so it's held back. It's accepted once **6
    readings in a row** agree, or immediately if RSSI also changed. The manager
    counts held-back readings (`gatedCount`); the count isn't shown on screen.
 3. **1D Kalman filter**: smooths the remaining jitter while still following real
    movement.
 
 In a simulation with 25 cm jitter and 6% multipath outliers at 10 readings per
-second, this cut the RMS error on a still board from 0.77 m to 0.09 m, and
-followed a sudden 2 m move within about 0.7 s. Real readings depend on the setup
+second, this cut the RMS error on a still board from 0.79 m to 0.10 m, and
+followed a sudden 2 m move within about 0.7 s. When the multipath errors came
+in bursts of 3–6 readings, requiring 6 agreeing readings instead of 3 lowered
+the RMS error from 0.57 m to 0.38 m, which is why the default is 6. Real readings depend on the setup
 (see [Why readings are still noisy](#why-readings-are-still-noisy)). The window
 size and thresholds are properties at the top of `RangeFilter` if they need
 tuning.
